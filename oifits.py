@@ -768,7 +768,7 @@ class OI_INSPOL(object):
         self.model = model
         self.jxx = np.array(jxx, dtype=complex).reshape(-1)
         self.jyy = np.array(jyy, dtype=complex).reshape(-1)
-        self.jxy = np.array(jyx, dtype=complex).reshape(-1)
+        self.jxy = np.array(jxy, dtype=complex).reshape(-1)
         self.jyx = np.array(jyx, dtype=complex).reshape(-1)
         self.wavelength = wavelength
         self.target = target
@@ -1149,7 +1149,7 @@ class oifits(object):
         for inspol in self.inspol:
             nwave = len(inspol.wavelength.eff_band)
             if (len(inspol.jxx) != nwave) or (len(inspol.jyy) != nwave) or (len(inspol.jxy) != nwave) or (len(inspol.jyx) != nwave):
-                errors.append("Data size mismatch for inspol measurement 0x%x (wavelength table has a length of %d)"%(id(flux), nwave))
+                errors.append("Data size mismatch for inspol measurement 0x%x (wavelength table has a length of %d)"%(id(inspol), nwave))
 
         if warnings:
             print("*** %d warning%s:"%(len(warnings), _plurals(len(warnings))))
@@ -1996,9 +1996,13 @@ def open(filename, quiet=False, checksum=True):
             # INSPOL table has INSNAME in data, not in header
             if hdu.name != 'OI_INSPOL':
                 wavelength = newobj.wavelength[header['INSNAME']]
-            if 'T' in header['DATE-OBS']:
-                warnings.warn('Warning: DATE-OBS contains a timestamp, which is contradictory to the OIFITS2 standard. Timestamp ignored.', UserWarning)
-            date = datetime.date(*[int(x) for x in header['DATE-OBS'].split('T')[0].split('-')])
+            # OI_INSPOL can derive the date from MJD_OBS in each row.
+            if hdu.name == 'OI_INSPOL' and 'DATE-OBS' not in header:
+                date = None
+            else:
+                if 'T' in header['DATE-OBS']:
+                    warnings.warn('Warning: DATE-OBS contains a timestamp, which is contradictory to the OIFITS2 standard. Timestamp ignored.', UserWarning)
+                date = datetime.date(*[int(x) for x in header['DATE-OBS'].split('T')[0].split('-')])
 
         if hdu.name == 'OI_VIS':
             # OIFITS2 parameters which default to None for OIFITS1
