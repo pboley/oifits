@@ -768,7 +768,7 @@ class OI_INSPOL(object):
         self.model = model
         self.jxx = np.array(jxx, dtype=complex).reshape(-1)
         self.jyy = np.array(jyy, dtype=complex).reshape(-1)
-        self.jxy = np.array(jyx, dtype=complex).reshape(-1)
+        self.jxy = np.array(jxy, dtype=complex).reshape(-1)
         self.jyx = np.array(jyx, dtype=complex).reshape(-1)
         self.wavelength = wavelength
         self.target = target
@@ -1149,7 +1149,7 @@ class oifits(object):
         for inspol in self.inspol:
             nwave = len(inspol.wavelength.eff_band)
             if (len(inspol.jxx) != nwave) or (len(inspol.jyy) != nwave) or (len(inspol.jxy) != nwave) or (len(inspol.jyx) != nwave):
-                errors.append("Data size mismatch for inspol measurement 0x%x (wavelength table has a length of %d)"%(id(flux), nwave))
+                errors.append("Data size mismatch for inspol measurement 0x%x (wavelength table has a length of %d)"%(id(inspol), nwave))
 
         if warnings:
             print("*** %d warning%s:"%(len(warnings), _plurals(len(warnings))))
@@ -1907,6 +1907,43 @@ class oifits(object):
                 else: hdr['CALSTAT'] = 'U', 'Calibration status'
                 hdulist.append(hdu)
 
+        # OI_INSPOL identifies the instrument per row, unlike OI_VIS and OI_FLUX.
+        tables = {}
+        for inspol in self.inspol:
+            nwave = inspol.wavelength.eff_wave.size
+            key = (arraymap[id(inspol.array)], inspol.orient, inspol.model,
+                   inspol.date, inspol.revision, nwave)
+            tables.setdefault(key, []).append(inspol)
+
+        for extver, (key, rows) in enumerate(tables.items(), 1):
+            arrname, orient, model, date, revision, nwave = key
+            insnames = [wavelengthmap[id(row.wavelength)] for row in rows]
+            width = max(70, max(map(len, insnames)))
+            cols = [fits.Column(name='TARGET_ID', format='1I', array=[targetmap[id(row.target)] for row in rows]),
+                    fits.Column(name='INSNAME', format='%dA'%width, array=insnames),
+                    fits.Column(name='MJD_OBS', format='1D', unit='day',
+                                array=[(row.timestart - _mjdzero).total_seconds()/86400.0 for row in rows]),
+                    fits.Column(name='MJD_END', format='1D', unit='day',
+                                array=[(row.timeend - _mjdzero).total_seconds()/86400.0 for row in rows])]
+            for name in ('JXX', 'JYY', 'JXY', 'JYX'):
+                values = [getattr(row, name.lower()) for row in rows]
+                if any(len(value) != nwave for value in values):
+                    raise ValueError('%s length does not match the OI_INSPOL wavelength table'%name)
+                cols.append(fits.Column(name=name, format='%dC'%nwave, array=values))
+            cols.append(fits.Column(name='STA_INDEX', format='1I',
+                                    array=[stationmap[id(row.station)] for row in rows]))
+            hdu = fits.BinTableHDU.from_columns(fits.ColDefs(cols))
+            hdr = hdu.header
+            hdr['EXTNAME'] = 'OI_INSPOL'
+            hdr['EXTVER'] = extver
+            hdr['OI_REVN'] = revision
+            hdr['NPOL'] = len(set(insnames))
+            hdr['ARRNAME'] = arrname
+            hdr['ORIENT'] = orient
+            hdr['MODEL'] = model
+            hdr['DATE-OBS'] = date.isoformat()
+            hdulist.append(hdu)
+
         hdulist.writeto(filename, overwrite=overwrite, checksum=checksum)
 
 
@@ -1996,9 +2033,13 @@ def open(filename, quiet=False, checksum=True):
             # INSPOL table has INSNAME in data, not in header
             if hdu.name != 'OI_INSPOL':
                 wavelength = newobj.wavelength[header['INSNAME']]
-            if 'T' in header['DATE-OBS']:
-                warnings.warn('Warning: DATE-OBS contains a timestamp, which is contradictory to the OIFITS2 standard. Timestamp ignored.', UserWarning)
-            date = datetime.date(*[int(x) for x in header['DATE-OBS'].split('T')[0].split('-')])
+            # OI_INSPOL can derive the date from MJD_OBS in each row.
+            if hdu.name == 'OI_INSPOL' and 'DATE-OBS' not in header:
+                date = None
+            else:
+                if 'T' in header['DATE-OBS']:
+                    warnings.warn('Warning: DATE-OBS contains a timestamp, which is contradictory to the OIFITS2 standard. Timestamp ignored.', UserWarning)
+                date = datetime.date(*[int(x) for x in header['DATE-OBS'].split('T')[0].split('-')])
 
         if hdu.name == 'OI_VIS':
             # OIFITS2 parameters which default to None for OIFITS1
