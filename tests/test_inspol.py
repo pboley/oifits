@@ -1,9 +1,10 @@
 import datetime
 import unittest
 from contextlib import redirect_stdout
-from io import StringIO
+from io import BytesIO, StringIO
 
 import numpy as np
+from astropy.io import fits
 
 import oifits
 
@@ -45,3 +46,37 @@ class TestInspol(unittest.TestCase):
         with redirect_stdout(output):
             self.assertFalse(self.data.isvalid())
         self.assertIn('inspol measurement 0x%x' % id(row), output.getvalue())
+        with self.assertRaises(ValueError):
+            self.data.save(BytesIO())
+
+    def test_round_trip(self):
+        other = oifits.OI_WAVELENGTH([1.e-6, 2.e-6], revision=2)
+        self.data.wavelength['Y'] = other
+        first = self.make_row(self.wave, [1j, 2j])
+        second = self.make_row(other, [5j, 6j])
+        second.station = second.array.station[1]
+        third = self.make_row(self.wave, [7j, 8j])
+        third.station = second.station
+        self.data.inspol = np.array([first, second, third])
+        buffer = BytesIO()
+        self.data.save(buffer)
+        buffer.seek(0)
+        with fits.open(buffer) as hdus:
+            table = hdus['OI_INSPOL']
+            self.assertEqual(table.header['NPOL'], 2)
+            np.testing.assert_array_equal(table.data['INSNAME'], ['X', 'Y', 'X'])
+            np.testing.assert_array_equal(table.data['STA_INDEX'], [1, 2, 2])
+            np.testing.assert_array_equal(table.data['JXY'], [[1j, 2j], [5j, 6j], [7j, 8j]])
+            np.testing.assert_array_equal(table.data['JYX'], [[3j, 4j]] * 3)
+            # OIFITS 2 table 11 provides the observation time in each row.
+            del table.header['DATE-OBS']
+            loaded = oifits.open(hdus, quiet=True)
+        x, y, z = loaded.inspol
+        self.assertIs(z.wavelength, x.wavelength)
+        self.assertEqual(x.date, first.date)
+        self.assertEqual(x.timestart, first.timestart)
+        self.assertEqual(y.timeend, second.timeend)
+        self.assertIs(y.wavelength, loaded.wavelength['Y'])
+        self.assertIs(y.station, loaded.array['array'].station[1])
+        np.testing.assert_array_equal(y.jxy, second.jxy)
+        np.testing.assert_array_equal(y.jyx, second.jyx)

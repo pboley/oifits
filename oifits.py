@@ -1907,6 +1907,43 @@ class oifits(object):
                 else: hdr['CALSTAT'] = 'U', 'Calibration status'
                 hdulist.append(hdu)
 
+        # OI_INSPOL identifies the instrument per row, unlike OI_VIS and OI_FLUX.
+        tables = {}
+        for inspol in self.inspol:
+            nwave = inspol.wavelength.eff_wave.size
+            key = (arraymap[id(inspol.array)], inspol.orient, inspol.model,
+                   inspol.date, inspol.revision, nwave)
+            tables.setdefault(key, []).append(inspol)
+
+        for extver, (key, rows) in enumerate(tables.items(), 1):
+            arrname, orient, model, date, revision, nwave = key
+            insnames = [wavelengthmap[id(row.wavelength)] for row in rows]
+            width = max(70, max(map(len, insnames)))
+            cols = [fits.Column(name='TARGET_ID', format='1I', array=[targetmap[id(row.target)] for row in rows]),
+                    fits.Column(name='INSNAME', format='%dA'%width, array=insnames),
+                    fits.Column(name='MJD_OBS', format='1D', unit='day',
+                                array=[(row.timestart - _mjdzero).total_seconds()/86400.0 for row in rows]),
+                    fits.Column(name='MJD_END', format='1D', unit='day',
+                                array=[(row.timeend - _mjdzero).total_seconds()/86400.0 for row in rows])]
+            for name in ('JXX', 'JYY', 'JXY', 'JYX'):
+                values = [getattr(row, name.lower()) for row in rows]
+                if any(len(value) != nwave for value in values):
+                    raise ValueError('%s length does not match the OI_INSPOL wavelength table'%name)
+                cols.append(fits.Column(name=name, format='%dC'%nwave, array=values))
+            cols.append(fits.Column(name='STA_INDEX', format='1I',
+                                    array=[stationmap[id(row.station)] for row in rows]))
+            hdu = fits.BinTableHDU.from_columns(fits.ColDefs(cols))
+            hdr = hdu.header
+            hdr['EXTNAME'] = 'OI_INSPOL'
+            hdr['EXTVER'] = extver
+            hdr['OI_REVN'] = revision
+            hdr['NPOL'] = len(set(insnames))
+            hdr['ARRNAME'] = arrname
+            hdr['ORIENT'] = orient
+            hdr['MODEL'] = model
+            hdr['DATE-OBS'] = date.isoformat()
+            hdulist.append(hdu)
+
         hdulist.writeto(filename, overwrite=overwrite, checksum=checksum)
 
 
